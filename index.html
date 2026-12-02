@@ -467,6 +467,8 @@ main > section:not(.hero), .ftr { position: relative; z-index: 1; }
 .fld input:user-invalid { box-shadow: inset 0 0 0 2px var(--chestnut); }
 .fld .err { display: none; font: 400 max(calc(12 * var(--u)), 0.615rem)/1.41667 var(--sans); color: var(--chestnut); }
 .fld:has(input:user-invalid) .err { display: block; }
+.ferr { margin: 0; font: 400 max(calc(12 * var(--u)), 0.615rem)/1.41667 var(--sans); color: var(--chestnut); }
+.ferr:empty { display: none; }
 .consent { display: flex; gap: calc(10 * var(--u)); font: 400 max(calc(12 * var(--u)), 0.615rem)/1.5 var(--sans); color: var(--fern); cursor: pointer; }
 .consent input { appearance: none; flex: none; margin: 0; inline-size: calc(16 * var(--u)); block-size: calc(16 * var(--u)); border-radius: 2px; background: var(--white); box-shadow: inset 0 0 0 1.5px var(--lichen); cursor: pointer; display: grid; place-items: center; }
 .consent input:checked { background: var(--evergreen) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23F2F1ED' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 80% no-repeat; box-shadow: none; }
@@ -1094,12 +1096,13 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <div class="fld"><label for="f-first">First name</label><input id="f-first" name="first_name" autocomplete="given-name" placeholder="Maria" required><span class="err">Please enter your first name.</span></div>
         <div class="fld"><label for="f-last">Last name</label><input id="f-last" name="last_name" autocomplete="family-name" placeholder="Alvarez" required><span class="err">Please enter your last name.</span></div>
       </div>
-      <div class="fld"><label for="f-phone">Phone</label><input id="f-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(805) 555-0142" pattern="[\d\s\(\)\+\.\-]{10,}" required><span class="err">Please enter a phone number we can call.</span></div>
+      <div class="fld"><label for="f-phone">Phone</label><input id="f-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" placeholder="(805) 555-0142" required><span class="err">Please enter a 10-digit US phone number.</span></div>
       <div class="fld"><label for="f-email">Email</label><input id="f-email" name="email" type="email" autocomplete="email" placeholder="you@email.com" required><span class="err">Please enter a valid email.</span></div>
       <div class="fld"><label for="f-goal">Main goal (optional)</label>
-        <input id="f-goal" name="goal" autocomplete="off" placeholder="Core strength">
+        <input id="f-goal" name="message" autocomplete="off" placeholder="Core strength">
       </div>
-      <label class="consent"><input type="checkbox" name="consent" checked required>I agree to be contacted by CSNI by phone, text or email about my consultation.</label>
+      <label class="consent"><input type="checkbox" name="checkbox" checked required>I agree to be contacted by CSNI by phone, text or email about my consultation.</label>
+      <p class="ferr" id="f-error" role="alert" aria-live="polite"></p>
       <button class="pill pill-dark fsubmit" type="submit"><span>Claim My Free Session</span><svg class="ic" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
       <p class="ffine">Valid for new Emsculpt NEO patients. Free session used within the same <span class="nw">4-session</span> course.</p>
       <div class="fin">
@@ -1494,9 +1497,24 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
   }));
 
   /* ---------- Lead form ---------- */
+  const LEAD_ENDPOINT = 'https://api.aevadigital.com/api/v1/contacts/add_contact_from_form/';
+  const LEAD_ORG = '90273cfd-83bf-4625-837b-676fe925158c';
+  const LEAD_FORM = '667';
   const form = $('#lead'), card = $('#fcard');
+  const fErr = $('#f-error'), fPhone = $('#f-phone'), fEmail = $('#f-email');
+  const val = n => (form.elements[n].value || '').trim();
+  // Accepts any formatting ("(805) 555-0142", "+1 805…") and reduces it to the 10 national digits.
+  const phoneDigits = () => { const d = fPhone.value.replace(/\D/g, ''); return d.length === 11 && d[0] === '1' ? d.slice(1) : d; };
+  const emailRe = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+  const checkPhone = () => fPhone.setCustomValidity(!fPhone.value.trim() || /^[0-9]{10}$/.test(phoneDigits()) ? '' : 'Please enter a 10-digit US phone number.');
+  const checkEmail = () => fEmail.setCustomValidity(!fEmail.value.trim() || emailRe.test(fEmail.value.trim()) ? '' : 'Please enter a valid email address.');
+  fPhone.addEventListener('input', checkPhone);
+  fEmail.addEventListener('input', checkEmail);
+
   form.addEventListener('submit', async e => {
     e.preventDefault();
+    fErr.textContent = '';
+    checkPhone(); checkEmail();
     if (!form.checkValidity()) {
       $$('input', form).forEach(i => { if (!i.checkValidity()) { i.dispatchEvent(new Event('blur')); } });
       form.reportValidity();
@@ -1504,12 +1522,47 @@ height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
     }
     const btn = form.querySelector('.fsubmit');
     btn.setAttribute('aria-busy', 'true'); btn.disabled = true;
-    // Hook up the clinic's lead endpoint here (CRM / form handler). Data is not sent anywhere yet.
-    const data = Object.fromEntries(new FormData(form));
+
+    const first_name = val('first_name');
+    const fd = new FormData();
+    fd.append('first_name', first_name);
+    fd.append('last_name', val('last_name'));
+    fd.append('phone', `+1${phoneDigits()}`);
+    fd.append('email', val('email'));
+    fd.append('checkbox', form.elements.checkbox.checked ? 'on' : '');
+    fd.append('organization', LEAD_ORG);
+    fd.append('form', LEAD_FORM);
+    fd.append('message', val('message'));
+    fd.append('form_location', window.location.href);
+
+    // Detect ad tracking params from URL
+    const urlParams = new URLSearchParams(window.location.search);
+    const trackingMap = { gclid: 'google', wbraid: 'google', gbraid: 'google', fbclid: 'meta', ttclid: 'tiktok' };
+    let trackingParam = '', adSource = 'other';
+    for (const [param, source] of Object.entries(trackingMap)) {
+      const v = urlParams.get(param);
+      if (v) { trackingParam = v; adSource = source; break; }
+    }
+    fd.append('tracking_param', trackingParam);
+    fd.append('ad_source', adSource);
+
+    try {
+      const res = await fetch(LEAD_ENDPOINT, { method: 'POST', body: fd });
+      if (!res.ok) {
+        const txt = await res.text().catch(() => res.statusText);
+        throw new Error(txt || 'Server error');
+      }
+    } catch (err) {
+      console.error(err);
+      fErr.textContent = 'Submission failed. Please try again.';
+      btn.removeAttribute('aria-busy'); btn.disabled = false;
+      return;
+    }
+
     window.dataLayer = window.dataLayer || [];
-    window.dataLayer.push({ event: 'generate_lead', form: 'emsculpt_neo_offer', goal: data.goal || '' });
-    await new Promise(r => setTimeout(r, 500));
-    $('#fdone-name').textContent = data.first_name ? `, ${data.first_name}` : '';
+    window.dataLayer.push({ event: 'form-success' });
+
+    $('#fdone-name').textContent = first_name ? `, ${first_name}` : '';
     card.classList.add('is-done');
     const done = card.querySelector('.fdone');
     done.focus({ preventScroll: true });
